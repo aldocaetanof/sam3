@@ -5,8 +5,27 @@
 """Triton kernel for euclidean distance transform (EDT)"""
 
 import torch
-import triton
-import triton.language as tl
+
+# triton is unavailable on macOS; the kernel below is CUDA-only anyway
+# (edt_triton asserts data.is_cuda), so degrade to a lazy failure at call time.
+try:
+    import triton
+    import triton.language as tl
+
+    HAS_TRITON = True
+except ImportError:
+    HAS_TRITON = False
+
+    class _TritonStub:
+        @staticmethod
+        def jit(fn):
+            return fn
+
+    class _TritonLanguageStub:
+        constexpr = object()
+
+    triton = _TritonStub()
+    tl = _TritonLanguageStub()
 
 """
 Disclaimer: This implementation is not meant to be extremely efficient. A CUDA kernel would likely be more efficient.
@@ -127,6 +146,8 @@ def edt_triton(data: torch.Tensor):
         A tensor of the same shape as data containing the EDT.
         It should be equivalent to a batched version of cv2.distanceTransform(input, cv2.DIST_L2, 0)
     """
+    if not HAS_TRITON:
+        raise RuntimeError("edt_triton requires triton, which is only available with CUDA (Linux/Windows).")
     assert data.dim() == 3
     assert data.is_cuda
     B, H, W = data.shape
